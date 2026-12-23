@@ -1,0 +1,7 @@
+{
+  "name": "gpt-bridge-rv101",
+  "version": "0.1.0",
+  "description": "Rokid RV101 diagnostic agent",
+  "main": "app.js",
+  "dependencies": {}
+}
