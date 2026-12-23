@@ -1,0 +1,16 @@
+{
+  "pages": [
+    "pages/index/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "GPT Bridge"
+  },
+  "permissions": [
+    "RECORD_AUDIO",
+    "INTERNET"
+  ],
+  "agentName": "GPT Bridge",
+  "agentDesc": "Диагностика Rokid RV101: экран, голос и HTTPS.",
+  "agentPrompt": "Диагностика устройства. Не запрашивай пароли и не утверждай, что подключён аккаунт ChatGPT.",
+  "nativeVersion": "0.1.0"
+}
