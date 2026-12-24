@@ -45,3 +45,19 @@ SDK: https://developerdoc.rokid.com/sdk?lang=en
 - `gateway/server.py`: проверка токена, ограничение запросов, транскрипция через gpt-transcribe, запрос Responses API через gpt-6.1-terra (настраивается сервером), store=false. Без обращения к API в тестах.
 - После запуска шлюза: пользователь конфигурирует API-ключ через защищённую настройку на сервере; секреты не передаются в чат, GitHub или APK.
 - Проверка: `cd gateway && python3 -m unittest -v`. Вопросы по API на реальных очках требуют теста после настройки ключа.
+
+## Rokid Hub — v0.3.0, experimental (glasses-launcher branch)
+
+Install only the bundled phone APK from the Rokid Hub Android workflow. It has a
+different package ID from earlier diagnostics, so no replacement is required.
+Keep Hi Rokid connected; open the new application, request permission to launch
+an app on the glasses, then press the button to install and start the Hub.
+Keep the phone unlocked in the Hub for the first test. On the glasses, select
+"Проверить команду" before selecting "ChatGPT на телефоне". The phone log should
+confirm the first command. The ChatGPT option opens the real installed Android app
+if available. The browser option sends an actual HTTPS intent on the glasses;
+availability of a browser and its login are not guaranteed. The APK is installed
+through CXR-L CUSTOM_APP; this is not an AIX package or a system launcher replacement.
+The prior diagnostics and API client are preserved. Native menu installation,
+input mapping and bidirectional commands require testing on RV101 hardware.
+Gallery, media controls and saved chats are planned, not present in v0.3.

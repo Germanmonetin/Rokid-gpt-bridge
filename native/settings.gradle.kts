@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "RokidNative"
-include(":phone", ":glasses")
+include(":phone", ":glasses", ":launcher")

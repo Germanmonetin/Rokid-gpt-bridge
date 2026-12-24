@@ -25,6 +25,8 @@ class MainActivity : Activity() {
     private var token: String? = null
     private var session: CxrSession? = null
     private var sessionStarted = false
+    private var hubSession = false
+    private var foreground = false
     private var authGeneration = 0
     @Volatile private var mic = false
     private val audioBytes = AtomicLong()
@@ -67,19 +69,20 @@ class MainActivity : Activity() {
         fun button(text: String, action: () -> Unit) {
             column.addView(Button(this).apply { this.text = text; isAllCaps = false; setOnClickListener { safe(action) } })
         }
-        label("Rokid Native", 29f)
-        label("RV101 • версия 0.2.0", 15f)
+        label("Rokid Hub", 29f)
+        label("RV101 • версия 0.3.0 (тест меню)", 15f)
         status = label("Связь не проверена", 19f)
         button("1. Проверить Hi Rokid") { checkApp() }
         button("2. Разрешить доступ к очкам") { authorize() }
-        button("3. Подключить дисплей") { connect() }
+        button("3. Подключить дисплей (диагностика)") { connect() }
+        label("Меню в очках", 23f)
+        label("Тест собственного приложения: установка через официальный Rokid SDK, без USB. Для запуска ChatGPT держите Rokid Hub открытым на разблокированном телефоне.", 14f)
+        button("Разрешить запуск приложения в очках") { authorize(true) }
+        button("Установить и открыть меню Rokid Hub") { connect(true) }
         label("Мой ChatGPT", 23f)
         label("Твой аккаунт и чаты — в официальном приложении. Голос через Bluetooth, без отдельной оплаты API.", 14f)
         button("Открыть мой ChatGPT") {
-            disconnect()
-            tts?.stop()
-            val intent = packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
-            if (intent != null) startActivity(intent) else record("Установите официальный ChatGPT из Google Play")
+            openChatGPT()
         }
         label("Ассистент в очках", 23f)
         label("Отдельный API-диалог. При отправке передаются вопрос и недавний контекст на сервер и OpenAI. Голос записывается только по команде, не более 20 секунд.", 14f)
@@ -145,18 +148,20 @@ class MainActivity : Activity() {
         record(if (ok) "Hi Rokid совместим с SDK" else "Hi Rokid не прошёл проверку: " + result.javaClass.simpleName)
         return ok
     }
-    private fun authorize() {
+    private fun authorize(forHub: Boolean = false) {
         if (!checkApp()) return
         disconnect()
         token = null
         val generation = ++authGeneration
         record("Ожидаю подтверждения в Hi Rokid")
-        manager?.requestAuthorization(this, listOf(GlassPermission.MEDIA, GlassPermission.MICROPHONE)) { result ->
+        val permissions = listOf(GlassPermission.MEDIA, GlassPermission.MICROPHONE) +
+            if (forHub) listOf(GlassPermission.DEVICE_MANAGE) else emptyList()
+        manager?.requestAuthorization(this, permissions) { result ->
             main.post {
                 if (isDestroyed || generation != authGeneration) return@post
                 authGeneration++
                 token = result.token?.takeIf { result.isSuccess && it.isNotBlank() }
-                record(if (token != null) "Доступ получен. Нажмите «Подключить дисплей»" else "Авторизация не получена: " + result.errorCode)
+                record(if (token != null) if (forHub) "Доступ получен. Нажмите «Установить и открыть меню Rokid Hub»" else "Доступ получен. Нажмите «Подключить дисплей»" else "Авторизация не получена: " + result.errorCode)
             }
         }
         main.postDelayed({ if (!isDestroyed && generation == authGeneration) { authGeneration++; record("Нет ответа от Hi Rokid. Проверьте подключение и повторите.") } }, 45000L)
@@ -166,17 +171,56 @@ class MainActivity : Activity() {
         safe { manager?.parseAuthorizationResult(resultCode, data ?: Intent()) }
     }
 
-    private fun connect() {
+    private fun openChatGPT() {
+        val intent = packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
+        if (intent == null) return record("Установите официальный ChatGPT из Google Play")
+        cancelAi()
+        disconnect()
+        tts?.stop()
+        startActivity(intent)
+    }
+
+    private fun connect(hub: Boolean = false) {
         val t = token ?: return record("Сначала разрешите доступ в Hi Rokid")
-        if (session != null) return record("Сеанс уже существует. При необходимости отключитесь.")
-        val s = manager?.create(SessionConfig(
+        if (session != null) return record("Сеанс уже существует. Нажмите «Отключиться» и подключитесь заново.")
+        val config = if (hub) {
+            val apk = java.io.File(filesDir, "rokid-launcher.apk")
+            try {
+                assets.open("rokid-launcher.apk").use { input -> apk.outputStream().use { input.copyTo(it) } }
+            } catch (_: Exception) { return record("APK для очков отсутствует в сборке") }
+            SessionConfig(
+                sessionType = SessionType.CUSTOM_APP,
+                aiInterceptMode = AiInterceptMode.ALLOW_WITH_PAUSE,
+                timeouts = SessionTimeouts(),
+                glassesPackageName = "py.german.rokid.launcher",
+                glassesActivityName = "py.german.rokid.launcher.LauncherActivity",
+                glassesApkPath = apk.absolutePath
+            )
+        } else SessionConfig(
             sessionType = SessionType.CUSTOM_VIEW,
             aiInterceptMode = AiInterceptMode.ALLOW_WITH_PAUSE,
             timeouts = SessionTimeouts(),
             viewData = viewJson()
-        )) ?: return record("SDK недоступен")
+        )
+        val s = manager?.create(config) ?: return record("SDK недоступен")
         session = s
+        hubSession = hub
         sessionStarted = false
+        if (hub) s.addCustomCmdCallback(object : ICustomCmdSessionCallback {
+            override fun onCustomCmdResult(cmd: String?, data: ByteArray?) {
+                if (cmd != "rokid_native_open_chatgpt" && cmd != "rokid_hub_ping") return
+                main.post {
+                    if (session !== s || !sessionStarted || isDestroyed) return@post
+                    if (cmd == "rokid_hub_ping") {
+                        record("Команда с очков получена!")
+                        return@post
+                    }
+                    record("Очки запросили запуск ChatGPT")
+                    if (foreground && hasWindowFocus()) safe { openChatGPT() }
+                    else record("Откройте Rokid Hub на разблокированном телефоне и повторите")
+                }
+            }
+        })
         s.addLifecycleCallback(object : ISessionLifecycleCbk {
             private fun active(action: () -> Unit) { main.post { if (session === s && !isDestroyed) action() } }
             override fun onConnectResult(success: Boolean, errorCode: SessionErrorCode?) = active {
@@ -184,13 +228,13 @@ class MainActivity : Activity() {
                 else { if (errorCode == SessionErrorCode.NOT_AUTHENTICATED || errorCode == SessionErrorCode.TOKEN_EXPIRED) token = null
                     disconnect(); record("Подключение не удалось: " + errorCode) }
             }
-            override fun onSessionStarted() = active { sessionStarted = true; record("Сеанс запущен. Проверьте изображение на очках."); show() }
+            override fun onSessionStarted() = active { sessionStarted = true; record(if (hub) "Сеанс меню запущен. Проверьте очки." else "Сеанс запущен. Проверьте изображение на очках."); if (!hub) show() }
             override fun onSessionPaused(reason: PausedReason) = active { sessionStarted = false; stopMic(); record("Пауза: " + reason) }
-            override fun onSessionResumed() = active { sessionStarted = true; record("Связь восстановлена"); show() }
+            override fun onSessionResumed() = active { sessionStarted = true; record("Связь восстановлена"); if (!hub) show() }
             override fun onSessionTerminating(reason: TerminatingReason, gracePeriodMs: Long) = active { sessionStarted = false; stopMic(); record("Сеанс завершается: " + reason) }
             override fun onSessionClosed(reason: CloseReason) = active {
                 stopMic(); meter.text = "Микрофон: выключен"
-                session = null; sessionStarted = false; token = null; record("Сеанс закрыт: " + reason)
+                session = null; sessionStarted = false; hubSession = false; token = null; record("Сеанс закрыт: " + reason)
             }
         })
         record("Открываю соединение")
@@ -208,7 +252,7 @@ class MainActivity : Activity() {
         .put(node("message", latest, "24sp", "#FF00FF50"))).toString()
     private fun show() {
         val s = session
-        if (s == null || !sessionStarted) return record("Дисплей ещё не готов")
+        if (s == null || !sessionStarted || hubSession) return record("Откройте режим диагностики дисплея")
         val update = JSONArray().put(JSONObject().put("action", "update").put("id", "message")
             .put("props", JSONObject().put("text", latest))).toString()
         val result = s.customViewUpdate(update)
@@ -358,9 +402,11 @@ class MainActivity : Activity() {
     }
     private fun disconnect() {
         stopMic()
-        val s = session; session = null; sessionStarted = false
+        val s = session; session = null; sessionStarted = false; hubSession = false
         try { s?.close() } catch (_: Exception) {}
     }
+    override fun onResume() { super.onResume(); foreground = true }
+    override fun onPause() { foreground = false; super.onPause() }
     override fun onStop() { cancelAi(); super.onStop() }
     override fun onDestroy() {
         disconnect(); token = null; authGeneration++; main.removeCallbacksAndMessages(null)
