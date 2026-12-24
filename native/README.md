@@ -61,3 +61,19 @@ through CXR-L CUSTOM_APP; this is not an AIX package or a system launcher replac
 The prior diagnostics and API client are preserved. Native menu installation,
 input mapping and bidirectional commands require testing on RV101 hardware.
 Gallery, media controls and saved chats are planned, not present in v0.3.
+
+## 0.3.1 — authorization reuse
+
+The phone app requests the normal MEDIA/MICROPHONE authorization once and stores
+only the SDK-issued token encrypted with Android Keystore. Connecting and opening
+ChatGPT no longer discard a valid authorization; a closed or paused session can
+be reopened using the cached token. If the SDK explicitly reports an expired or
+unauthenticated token, the saved authorization is removed and the user must
+approve again. The user can delete the local token or revoke access in Hi Rokid.
+The phone app uses a new package ID so the prior debug-signed version stays intact.
+The glasses APK is reused byte-for-byte from the successful 0.3.0 artifact to
+retain its existing signature. For future development, configure durable signing
+and retain the approved glasses package; the pinned CI artifact expires after
+90 days. First use: choose "Открыть меню в очках", approve once, choose it again if
+the phone returned before the menu started. Install only if the menu is missing.
+Physical-device testing is still required.

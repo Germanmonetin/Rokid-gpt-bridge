@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,24 +18,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build glasses APK
-        working-directory: native
-        run: gradle --no-daemon :launcher:assembleDebug
-      - name: Bundle glasses app into phone app
+      - name: Retrieve proven 0.3.0 build to reuse its glasses APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Rokid-Hub-0.3.0
+          run-id: '51684167767'
+          github-token: ${{ github.token }}
+          path: /tmp/rokid-previous
+      - name: Bundle the original glasses APK, build phone
         working-directory: native
         run: |
           mkdir -p phone/src/main/assets
-          cp launcher/build/outputs/apk/debug/launcher-debug.apk phone/src/main/assets/rokid-launcher.apk
+          unzip -p /tmp/rokid-previous/Rokid-Hub-0.3.0.apk assets/rokid-launcher.apk > phone/src/main/assets/rokid-launcher.apk
+          test -s phone/src/main/assets/rokid-launcher.apk
           gradle --no-daemon :phone:assembleDebug
-      - name: Verify embedded glasses APK
+      - name: Verify embedded glasses APK unchanged
         working-directory: native
         run: |
           unzip -p phone/build/outputs/apk/debug/phone-debug.apk assets/rokid-launcher.apk > /tmp/embedded.apk
-          cmp /tmp/embedded.apk launcher/build/outputs/apk/debug/launcher-debug.apk
+          cmp /tmp/embedded.apk phone/src/main/assets/rokid-launcher.apk
           mkdir -p release
-          cp phone/build/outputs/apk/debug/phone-debug.apk release/Rokid-Hub-0.3.0.apk
+          cp phone/build/outputs/apk/debug/phone-debug.apk release/Rokid-Hub-0.3.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Rokid-Hub-0.3.0
-          path: native/release/Rokid-Hub-0.3.0.apk
+          name: Rokid-Hub-0.3.1
+          path: native/release/Rokid-Hub-0.3.1.apk
           if-no-files-found: error

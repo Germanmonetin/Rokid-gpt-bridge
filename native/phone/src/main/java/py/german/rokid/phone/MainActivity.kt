@@ -25,9 +25,12 @@ class MainActivity : Activity() {
     private var token: String? = null
     private var session: CxrSession? = null
     private var sessionStarted = false
+    private var sessionConnecting = false
     private var hubSession = false
     private var foreground = false
     private var authGeneration = 0
+    private var authInProgress = false
+    private lateinit var authorizationState: TextView
     @Volatile private var mic = false
     private val audioBytes = AtomicLong()
     private val lastPeakAt = AtomicLong()
@@ -70,15 +73,21 @@ class MainActivity : Activity() {
             column.addView(Button(this).apply { this.text = text; isAllCaps = false; setOnClickListener { safe(action) } })
         }
         label("Rokid Hub", 29f)
-        label("RV101 • версия 0.3.0 (тест меню)", 15f)
+        label("RV101 • версия 0.3.1", 15f)
         status = label("Связь не проверена", 19f)
-        button("1. Проверить Hi Rokid") { checkApp() }
-        button("2. Разрешить доступ к очкам") { authorize() }
-        button("3. Подключить дисплей (диагностика)") { connect() }
-        label("Меню в очках", 23f)
-        label("Тест собственного приложения: установка через официальный Rokid SDK, без USB. Для запуска ChatGPT держите Rokid Hub открытым на разблокированном телефоне.", 14f)
-        button("Разрешить запуск приложения в очках") { authorize(true) }
-        button("Установить и открыть меню Rokid Hub") { connect(true) }
+        token = RokidAuthStore.load(this)
+        authorizationState = label(if (token != null) "Доступ сохранён на телефоне" else "Требуется первое разрешение", 15f)
+        button("Открыть меню в очках") { connectOrAuthorize(true, false) }
+        button("Установить меню (если ещё не установлено)") { connectOrAuthorize(true, true) }
+        button("Подключить дисплей (диагностика)") { connectOrAuthorize(false, false) }
+        button("Проверить Hi Rokid") { checkApp() }
+        button("Разрешить доступ к очкам") { authorize() }
+        button("Забыть разрешение") {
+            authGeneration++; authInProgress = false
+            cancelAi(); disconnect(); clearAuth()
+            record("Локальное разрешение удалено. Отозвать доступ также можно в Hi Rokid.")
+        }
+        label("Разрешение сохраняется на телефоне. При отзыве или истечении срока потребуется повторное подтверждение. Для запуска ChatGPT держите Rokid Hub открытым на разблокированном телефоне.", 14f)
         label("Мой ChatGPT", 23f)
         label("Твой аккаунт и чаты — в официальном приложении. Голос через Bluetooth, без отдельной оплаты API.", 14f)
         button("Открыть мой ChatGPT") {
@@ -122,7 +131,7 @@ class MainActivity : Activity() {
             if (ttsReady) tts?.speak("Проверка звука. Рокид Натив.", TextToSpeech.QUEUE_FLUSH, null, "test")
             else record("Русский синтез речи недоступен")
         }
-        button("Отключиться") { cancelAi(); disconnect(); record("Сеанс закрыт") }
+        button("Отключиться") { cancelAi(); disconnect(); record("Сеанс закрыт. Сохранённый доступ не удалён.") }
         log = label("Журнал: только состояния, без токенов и записей речи.", 13f)
         tts = TextToSpeech(this) { code ->
             main.post { if (code == TextToSpeech.SUCCESS && !isDestroyed) ttsReady = (tts?.setLanguage(Locale("ru", "RU")) ?: -2) >= 0 }
@@ -148,23 +157,70 @@ class MainActivity : Activity() {
         record(if (ok) "Hi Rokid совместим с SDK" else "Hi Rokid не прошёл проверку: " + result.javaClass.simpleName)
         return ok
     }
-    private fun authorize(forHub: Boolean = false) {
-        if (!checkApp()) return
-        disconnect()
+    private fun clearAuth() {
         token = null
-        val generation = ++authGeneration
-        record("Ожидаю подтверждения в Hi Rokid")
-        val permissions = listOf(GlassPermission.MEDIA, GlassPermission.MICROPHONE) +
-            if (forHub) listOf(GlassPermission.DEVICE_MANAGE) else emptyList()
-        manager?.requestAuthorization(this, permissions) { result ->
-            main.post {
-                if (isDestroyed || generation != authGeneration) return@post
-                authGeneration++
-                token = result.token?.takeIf { result.isSuccess && it.isNotBlank() }
-                record(if (token != null) if (forHub) "Доступ получен. Нажмите «Установить и открыть меню Rokid Hub»" else "Доступ получен. Нажмите «Подключить дисплей»" else "Авторизация не получена: " + result.errorCode)
-            }
+        RokidAuthStore.clear(this)
+        authorizationState.text = "Требуется разрешение Hi Rokid"
+    }
+
+    private fun connectOrAuthorize(hub: Boolean, install: Boolean) {
+        if (authInProgress) return record("Дождитесь ответа Hi Rokid")
+        if (token == null) authorize { if (foreground && !isDestroyed) safe { connect(hub, install) }
+            else record("Доступ получен. Откройте меню.") }
+        else connect(hub, install)
+    }
+
+    private fun authorize(after: (() -> Unit)? = null) {
+        if (authInProgress) return record("Дождитесь ответа Hi Rokid")
+        if (token != null) {
+            record("Доступ уже сохранён. Повторное разрешение не требуется.")
+            after?.invoke()
+            return
         }
-        main.postDelayed({ if (!isDestroyed && generation == authGeneration) { authGeneration++; record("Нет ответа от Hi Rokid. Проверьте подключение и повторите.") } }, 45000L)
+        if (!checkApp()) return
+        val m = manager ?: return record("SDK недоступен")
+        authInProgress = true
+        val generation = ++authGeneration
+        authorizationState.text = "Ожидаю разрешение Hi Rokid"
+        record("Ожидаю подтверждения в Hi Rokid")
+        try {
+            m.requestAuthorization(this, listOf(GlassPermission.MEDIA, GlassPermission.MICROPHONE)) { result ->
+                main.post {
+                    if (isDestroyed || generation != authGeneration) return@post
+                    authGeneration++
+                    authInProgress = false
+                    val issued = result.token?.takeIf { result.isSuccess && it.isNotBlank() }
+                    if (issued == null) {
+                        clearAuth()
+                        record("Авторизация не получена: " + result.errorCode)
+                        return@post
+                    }
+                    token = issued
+                    try {
+                        RokidAuthStore.save(this, issued)
+                        authorizationState.text = "Доступ сохранён на телефоне"
+                    } catch (_: Exception) {
+                        authorizationState.text = "Доступ получен только на текущий сеанс"
+                    }
+                    record("Доступ получен. Можно открыть меню.")
+                    after?.invoke()
+                }
+            }
+        } catch (_: Exception) {
+            authInProgress = false
+            authGeneration++
+            authorizationState.text = "Не удалось запросить доступ"
+            record("Не удалось открыть окно авторизации")
+            return
+        }
+        main.postDelayed({
+            if (!isDestroyed && generation == authGeneration) {
+                authGeneration++
+                authInProgress = false
+                authorizationState.text = "Ответ не получен"
+                record("Нет ответа от Hi Rokid. Повторите при необходимости.")
+            }
+        }, 45000L)
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -175,26 +231,42 @@ class MainActivity : Activity() {
         val intent = packageManager.getLaunchIntentForPackage("com.openai.chatgpt")
         if (intent == null) return record("Установите официальный ChatGPT из Google Play")
         cancelAi()
-        disconnect()
+        // Don't close the authorized Hub session just because the user opens ChatGPT.
+        // Android or Rokid may pause it; the authorized token survives a normal close.
+        if (!hubSession) disconnect()
         tts?.stop()
         startActivity(intent)
     }
 
-    private fun connect(hub: Boolean = false) {
+    private fun connect(hub: Boolean = false, install: Boolean = false) {
         val t = token ?: return record("Сначала разрешите доступ в Hi Rokid")
-        if (session != null) return record("Сеанс уже существует. Нажмите «Отключиться» и подключитесь заново.")
+        if (session != null) {
+            if (sessionConnecting) return record("Соединение ещё устанавливается")
+            if (hubSession == hub && sessionStarted && !install) return record("Меню уже подключено.")
+            if (hubSession == hub && !sessionStarted && !install) {
+                disconnect()
+                main.postDelayed({ if (!isDestroyed && session == null && foreground) safe { connect(hub, false) } }, 750L)
+                record("Переподключаю без повторной авторизации")
+                return
+            }
+            disconnect()
+            main.postDelayed({ if (!isDestroyed && session == null && foreground) safe { connect(hub, install) } }, 750L)
+            return
+        }
         val config = if (hub) {
             val apk = java.io.File(filesDir, "rokid-launcher.apk")
-            try {
-                assets.open("rokid-launcher.apk").use { input -> apk.outputStream().use { input.copyTo(it) } }
-            } catch (_: Exception) { return record("APK для очков отсутствует в сборке") }
+            if (install) {
+                try {
+                    assets.open("rokid-launcher.apk").use { input -> apk.outputStream().use { input.copyTo(it) } }
+                } catch (_: Exception) { return record("APK для очков отсутствует в сборке") }
+            }
             SessionConfig(
                 sessionType = SessionType.CUSTOM_APP,
                 aiInterceptMode = AiInterceptMode.ALLOW_WITH_PAUSE,
                 timeouts = SessionTimeouts(),
                 glassesPackageName = "py.german.rokid.launcher",
                 glassesActivityName = "py.german.rokid.launcher.LauncherActivity",
-                glassesApkPath = apk.absolutePath
+                glassesApkPath = if (install) apk.absolutePath else null
             )
         } else SessionConfig(
             sessionType = SessionType.CUSTOM_VIEW,
@@ -204,6 +276,7 @@ class MainActivity : Activity() {
         )
         val s = manager?.create(config) ?: return record("SDK недоступен")
         session = s
+        sessionConnecting = true
         hubSession = hub
         sessionStarted = false
         if (hub) s.addCustomCmdCallback(object : ICustomCmdSessionCallback {
@@ -225,20 +298,33 @@ class MainActivity : Activity() {
             private fun active(action: () -> Unit) { main.post { if (session === s && !isDestroyed) action() } }
             override fun onConnectResult(success: Boolean, errorCode: SessionErrorCode?) = active {
                 if (success) record("Связь принята. Ожидаю запуска дисплея")
-                else { if (errorCode == SessionErrorCode.NOT_AUTHENTICATED || errorCode == SessionErrorCode.TOKEN_EXPIRED) token = null
+                else { if (errorCode == SessionErrorCode.NOT_AUTHENTICATED || errorCode == SessionErrorCode.TOKEN_EXPIRED) clearAuth()
                     disconnect(); record("Подключение не удалось: " + errorCode) }
             }
-            override fun onSessionStarted() = active { sessionStarted = true; record(if (hub) "Сеанс меню запущен. Проверьте очки." else "Сеанс запущен. Проверьте изображение на очках."); if (!hub) show() }
-            override fun onSessionPaused(reason: PausedReason) = active { sessionStarted = false; stopMic(); record("Пауза: " + reason) }
-            override fun onSessionResumed() = active { sessionStarted = true; record("Связь восстановлена"); if (!hub) show() }
-            override fun onSessionTerminating(reason: TerminatingReason, gracePeriodMs: Long) = active { sessionStarted = false; stopMic(); record("Сеанс завершается: " + reason) }
+            override fun onSessionStarted() = active { sessionConnecting = false; sessionStarted = true; record(if (hub) "Сеанс меню запущен. Проверьте очки." else "Сеанс запущен. Проверьте изображение на очках."); if (!hub) show() }
+            override fun onSessionPaused(reason: PausedReason) = active { sessionConnecting = false; sessionStarted = false; stopMic(); record("Пауза: " + reason) }
+            override fun onSessionResumed() = active { sessionConnecting = false; sessionStarted = true; record("Связь восстановлена"); if (!hub) show() }
+            override fun onSessionTerminating(reason: TerminatingReason, gracePeriodMs: Long) = active { sessionConnecting = false; sessionStarted = false; stopMic(); record("Сеанс завершается: " + reason) }
             override fun onSessionClosed(reason: CloseReason) = active {
                 stopMic(); meter.text = "Микрофон: выключен"
-                session = null; sessionStarted = false; hubSession = false; token = null; record("Сеанс закрыт: " + reason)
+                session = null; sessionConnecting = false; sessionStarted = false; hubSession = false
+                val cause = reason.toString().uppercase(Locale.ROOT)
+                if (cause.contains("TOKEN_EXPIRED") || cause.contains("NOT_AUTHENTICATED") ||
+                    cause.contains("AUTH_REVOKED") || cause.contains("PERMISSION_REVOKED")) clearAuth()
+                record("Сеанс закрыт: " + reason + if (token != null) ". Доступ сохранён." else ". Нужно разрешение.")
             }
         })
         record("Открываю соединение")
-        s.connect(t)
+        try { s.connect(t) } catch (_: Exception) {
+            disconnect(); record("Не удалось начать соединение. Доступ сохранён.")
+            return
+        }
+        main.postDelayed({
+            if (session === s && sessionConnecting) {
+                disconnect()
+                record("Очки не подтвердили запуск за 90 секунд. Доступ сохранён.")
+            }
+        }, 90000L)
     }
     private fun node(id: String, value: String, size: String, color: String) = JSONObject()
         .put("type", "TextView").put("props", JSONObject()
@@ -402,7 +488,7 @@ class MainActivity : Activity() {
     }
     private fun disconnect() {
         stopMic()
-        val s = session; session = null; sessionStarted = false; hubSession = false
+        val s = session; session = null; sessionConnecting = false; sessionStarted = false; hubSession = false
         try { s?.close() } catch (_: Exception) {}
     }
     override fun onResume() { super.onResume(); foreground = true }
