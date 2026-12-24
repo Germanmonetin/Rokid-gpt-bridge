@@ -6,11 +6,11 @@ android {
     namespace = "py.german.rokid.launcher"
     compileSdk = 35
     defaultConfig {
-        applicationId = "py.german.rokid.launcher"
+        applicationId = "py.german.rokid.hub.glasses"
         minSdk = 31
         targetSdk = 31
         versionCode = 1
-        versionName = "0.3.0"
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

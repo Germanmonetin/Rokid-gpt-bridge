@@ -6,11 +6,11 @@ android {
     namespace = "py.german.rokid.phone"
     compileSdk = 35
     defaultConfig {
-        applicationId = "py.german.rokid.phone.hub"
+        applicationId = "py.german.rokid.hub.phone"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

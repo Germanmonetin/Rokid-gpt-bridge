@@ -77,3 +77,17 @@ and retain the approved glasses package; the pinned CI artifact expires after
 90 days. First use: choose "Открыть меню в очках", approve once, choose it again if
 the phone returned before the menu started. Install only if the menu is missing.
 Physical-device testing is still required.
+
+## Rokid Hub 0.4.0
+
+A native, paginated HUD with six actual modules: saved private ChatGPT chat links,
+official phone ChatGPT app, optional server-based voice assistant, camera,
+private gallery with monochrome HUD thumbnails, and user-selected local audio.
+No browser launch on glasses and no credential collection. All bookmarks,
+original photos and user-selected audio URIs stay on the phone; only brief
+display metadata and a one-bit thumbnail cross the glasses link. Explicit
+camera/mic permissions are requested through the public Rokid SDK. API voice
+requires a working configured gateway and does not access ChatGPT account history.
+The debug build uses new phone/glasses package IDs to avoid conflicts with
+previous ephemeral debug signatures. Keep the old version until this build is
+tested on hardware; production updates need persistent signing credentials.

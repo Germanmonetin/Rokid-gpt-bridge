@@ -3,7 +3,7 @@
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
     </queries>
     <application android:label="Rokid Hub" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
-        <activity android:name=".LauncherActivity" android:screenOrientation="portrait" android:exported="true">
+        <activity android:name="py.german.rokid.launcher.LauncherActivity" android:screenOrientation="portrait" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
     </application>
