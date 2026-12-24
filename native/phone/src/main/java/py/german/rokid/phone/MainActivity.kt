@@ -70,6 +70,8 @@ class MainActivity : Activity() {
     private var screen = "home"
     private var chatPage = 0
     private var galleryPage = 0
+    private var trackPage = 0
+    private var trackIndices = listOf<Int>()
     private var chatsShown = listOf<HubLocal.Chat>()
     private var photosShown = listOf<File>()
     private var photoPending = false
@@ -366,7 +368,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            override fun onImageError(errorCode: Int, errorMessage: String?) {
+            override fun onImageError(errorCode: SessionErrorCode, v1ErrorCode: Int, v1ErrorMessage: String?) {
                 main.post {
                     if (session !== s || !photoPending) return@post
                     photoPending = false; photoGeneration++
@@ -428,7 +430,7 @@ class MainActivity : Activity() {
         val obj = JSONObject().put("screen",name).put("title",title.take(36)).put("body",body.take(300))
             .put("items",JSONArray().apply { items.take(10).forEach { (label, cmd) -> put(JSONObject().put("name",label.take(42)).put("cmd",cmd)) } })
         if (thumb != null) obj.put("thumb",thumb)
-        val result = s.sendCustomCmd("hub_screen_v1", Caps().apply { write(obj.toString()) }, null)
+        val result = s.sendCustomCmd("hub_screen_v1", Caps().apply { write(obj.toString()) }, ByteArray(0))
         if (!result.isSuccess) record("Очки не приняли страницу: " + result.code)
     }
 
@@ -447,6 +449,9 @@ class MainActivity : Activity() {
             "hub_gallery_next" -> { galleryPage++; galleryScreen() }
             "hub_gallery_prev" -> { galleryPage = (galleryPage-1).coerceAtLeast(0); galleryScreen() }
             "hub_player" -> playerScreen()
+            "hub_tracks" -> { trackPage=0; trackScreen() }
+            "hub_tracks_next" -> { trackPage++; trackScreen() }
+            "hub_tracks_prev" -> { trackPage=(trackPage-1).coerceAtLeast(0); trackScreen() }
             "hub_play" -> { local.toggle(); playerScreen() }
             "hub_prev" -> { local.next(-1); playerScreen() }
             "hub_next" -> { local.next(1); playerScreen() }
@@ -465,6 +470,9 @@ class MainActivity : Activity() {
                             openBookmark(chat)
                         } else sendScreen("account", chat.title, "Откройте Rokid Hub на телефоне", listOf("Выбрать чат" to "hub_chats"))
                     }
+                } else if(cmd.startsWith("hub_track_")) {
+                    val index=cmd.removePrefix("hub_track_").toIntOrNull()?.let{trackIndices.getOrNull(it)}
+                    if(index!=null) { local.play(index); playerScreen() }
                 } else if (cmd.startsWith("hub_photo_")) {
                     val file = cmd.removePrefix("hub_photo_").toIntOrNull()?.let { photosShown.getOrNull(it) }
                     if (file != null && file.isFile) photoScreen(file) else galleryScreen()
@@ -575,7 +583,17 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Мои аудиофайлы").setItems(local.tracks.map{it.title}.toTypedArray()){_,i->local.play(i)}.setPositiveButton("Добавить"){_,_->chooseAudio()}.setNegativeButton("Закрыть",null).show()
     }
     private fun playerScreen() = sendScreen("player","Аудиоплеер",local.currentTrack().take(70)+"\n"+local.playerStatus.take(70),
-        listOf((if(local.playing()) "Пауза" else "Воспроизвести") to "hub_play","Следующий" to "hub_next","Предыдущий" to "hub_prev"))
+        listOf((if(local.playing()) "Пауза" else "Воспроизвести") to "hub_play","Список аудио" to "hub_tracks","Следующий" to "hub_next","Предыдущий" to "hub_prev"))
+    private fun trackScreen() {
+        val count=local.tracks.size
+        trackPage=trackPage.coerceIn(0,((count-1)/itemsPerPage).coerceAtLeast(0))
+        trackIndices=(trackPage*itemsPerPage until minOf((trackPage+1)*itemsPerPage,count)).toList()
+        val list=trackIndices.mapIndexed{i,index->local.tracks[index].title.take(42) to "hub_track_$i"}.toMutableList()
+        if(trackPage>0) list.add("Назад по списку" to "hub_tracks_prev")
+        if((trackPage+1)*itemsPerPage<count) list.add("Ещё аудио" to "hub_tracks_next")
+        list.add("Плеер" to "hub_player")
+        sendScreen("tracks","Мои аудиофайлы",if(count==0)"Добавьте аудио на телефоне" else "",list)
+    }
     private fun voiceScreen(message:String = "") {
         val configured=liveToken.isNotEmpty()
         val body=if(message.isNotBlank())message else if(configured)"Нажмите ОК и задайте вопрос. Ответ на дисплее и голосом." else "Настройте сервер OpenAI в приложении на телефоне. Личный аккаунт доступен отдельно."
