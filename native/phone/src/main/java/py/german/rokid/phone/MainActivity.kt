@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private var manager: CxrSessionManager? = null
     private var token: String? = null
     private var session: CxrSession? = null
+    private var sessionStarted = false
     private var authGeneration = 0
     @Volatile private var mic = false
     private val audioBytes = AtomicLong()
@@ -129,6 +130,7 @@ class MainActivity : Activity() {
             viewData = viewJson()
         )) ?: return record("SDK недоступен")
         session = s
+        sessionStarted = false
         s.addLifecycleCallback(object : ISessionLifecycleCbk {
             private fun active(action: () -> Unit) { main.post { if (session === s && !isDestroyed) action() } }
             override fun onConnectResult(success: Boolean, errorCode: SessionErrorCode?) = active {
@@ -136,13 +138,13 @@ class MainActivity : Activity() {
                 else { if (errorCode == SessionErrorCode.NOT_AUTHENTICATED || errorCode == SessionErrorCode.TOKEN_EXPIRED) token = null
                     disconnect(); record("Подключение не удалось: " + errorCode) }
             }
-            override fun onSessionStarted() = active { record("Сеанс запущен. Проверьте изображение на очках."); show() }
-            override fun onSessionPaused(reason: PausedReason) = active { stopMic(); record("Пауза: " + reason) }
-            override fun onSessionResumed() = active { record("Связь восстановлена"); show() }
-            override fun onSessionTerminating(reason: TerminatingReason, gracePeriodMs: Long) = active { stopMic(); record("Сеанс завершается: " + reason) }
+            override fun onSessionStarted() = active { sessionStarted = true; record("Сеанс запущен. Проверьте изображение на очках."); show() }
+            override fun onSessionPaused(reason: PausedReason) = active { sessionStarted = false; stopMic(); record("Пауза: " + reason) }
+            override fun onSessionResumed() = active { sessionStarted = true; record("Связь восстановлена"); show() }
+            override fun onSessionTerminating(reason: TerminatingReason, gracePeriodMs: Long) = active { sessionStarted = false; stopMic(); record("Сеанс завершается: " + reason) }
             override fun onSessionClosed(reason: CloseReason) = active {
                 main.removeCallbacks(micTimeout); mic = false; meter.text = "Микрофон: выключен"
-                session = null; token = null; record("Сеанс закрыт: " + reason)
+                session = null; sessionStarted = false; token = null; record("Сеанс закрыт: " + reason)
             }
         })
         record("Открываю соединение")
@@ -160,7 +162,7 @@ class MainActivity : Activity() {
         .put(node("message", latest, "24sp", "#FF00FF50"))).toString()
     private fun show() {
         val s = session
-        if (s == null || s.state != SessionState.Started) return record("Дисплей ещё не готов")
+        if (s == null || !sessionStarted) return record("Дисплей ещё не готов")
         val update = JSONArray().put(JSONObject().put("action", "update").put("id", "message")
             .put("props", JSONObject().put("text", latest))).toString()
         val result = s.customViewUpdate(update)
@@ -185,7 +187,7 @@ class MainActivity : Activity() {
     }
     private fun startMic() {
         val s = session
-        if (s == null || s.state != SessionState.Started) return record("Сначала откройте сеанс")
+        if (s == null || !sessionStarted) return record("Сначала откройте сеанс")
         if (mic) return
         audioBytes.set(0); lastPeakAt.set(0); mic = true
         s.addAudioCallback(audio)
@@ -204,7 +206,7 @@ class MainActivity : Activity() {
     }
     private fun disconnect() {
         stopMic()
-        val s = session; session = null
+        val s = session; session = null; sessionStarted = false
         try { s?.close() } catch (_: Exception) {}
     }
     override fun onStop() { stopMic(); super.onStop() }
