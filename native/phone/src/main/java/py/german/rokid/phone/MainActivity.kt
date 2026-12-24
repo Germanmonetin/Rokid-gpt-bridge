@@ -207,7 +207,7 @@ class MainActivity : Activity() {
         hubSession = hub
         sessionStarted = false
         if (hub) s.addCustomCmdCallback(object : ICustomCmdSessionCallback {
-            override fun onCustomCmdResult(cmd: String?, data: ByteArray?) {
+            override fun onCustomCmdResult(cmd: String, data: ByteArray?) {
                 if (cmd != "rokid_native_open_chatgpt" && cmd != "rokid_hub_ping") return
                 main.post {
                     if (session !== s || !sessionStarted || isDestroyed) return@post
