@@ -1,0 +1,35 @@
+name: Inspect public Rokid SDK APIs
+on:
+  push:
+    branches: [glasses-launcher]
+    paths: [.github/workflows/inspect-rokid-sdk.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - working-directory: native
+        run: gradle :phone:compileDebugKotlin
+      - name: Inspect public method signatures
+        shell: bash
+        run: |
+          mkdir -p /tmp/rokid-public-sigs
+          find "$HOME/.gradle/caches/modules-2/files-2.1/com.rokid.cxr" -iname '*.aar' -print0 | while IFS= read -r -d '' aar; do
+            echo "=== $aar ==="
+            tmp=$(mktemp -d)
+            unzip -p "$aar" classes.jar > "$tmp/classes.jar" || continue
+            jar tf "$tmp/classes.jar" | grep -E '(SessionConfig|CxrSession|ICustomCmdSessionCallback|CXRServiceBridge|Caps|GlassPermission|ISessionLifecycleCbk|IGlassesEventListener)\.class$' | while read -r name; do
+              name="${name%.class}"
+              name="${name//\//.}"
+              javap -public -classpath "$tmp/classes.jar" "$name"
+            done
+          done
